@@ -109,6 +109,8 @@ BASE = [(b"x-action1-api-key", b"key"), (b"x-action1-secret", b"secret")]
         (b"us", "app.action1.com"),
         (b"NorthAmerica", "app.action1.com"),
         (b"NA-2", "app.na-2.action1.com"),
+        (b"NA-3", "app.na-3.action1.com"),
+        (b"NorthAmerica-3", "app.na-3.action1.com"),
         (b"europe", "app.eu.action1.com"),
         (b"uk", "app.uk.action1.com"),
         (b"Australia", "app.au.action1.com"),

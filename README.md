@@ -85,7 +85,7 @@ Links: [connect.mspbots.ai](https://connect.mspbots.ai) · [mspbots.ai](https://
 |---|---|---|---|---|---|---|
 | `X-Action1-API-Key` | Yes | string | none | - | API credential Client ID | `api-key-xxxx@action1.com` |
 | `X-Action1-Secret` | Yes | string | none | - | API credential Client Secret | `YOUR_SECRET` |
-| `X-Action1-Region` | No | string | `NorthAmerica` | `NorthAmerica` (`us`, `na`), `NorthAmerica-2` (`NA-2`), `Europe` (`eu`), `UnitedKingdom` (`uk`), `Australia` (`au`); case-insensitive | Action1 data centre of the account | `Europe` |
+| `X-Action1-Region` | No | string | `NorthAmerica` | `NorthAmerica` (`us`, `na`), `NorthAmerica-2` (`NA-2`), `NorthAmerica-3` (`NA-3`), `Europe` (`eu`), `UnitedKingdom` (`uk`), `Australia` (`au`); case-insensitive | Action1 data centre of the account | `Europe` |
 | `X-Action1-Default-Org-Id` | No | string | none | - | Organization used when a tool call omits `organization_id` | `your-org-id` |
 
 Where to get them:
@@ -177,7 +177,7 @@ uv run pytest
 - **Policies = automations.** Action1 now calls policies "automations";
   `action1_list_policies` lists the scheduled automations of an organization.
 - **Region values.** Both the canonical data-centre names and short codes (`us`, `eu`, `uk`,
-  `au`, `NA-2`) are accepted. `UnitedKingdom` is supported.
+  `au`, `NA-2`, `NA-3`) are accepted. `UnitedKingdom` is supported.
 - **List trimming.** `action1_list_endpoints` returns a summary per endpoint; use
   `action1_get_endpoint` for the full record.
 

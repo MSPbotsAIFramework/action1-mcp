@@ -19,6 +19,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 REGION_BASE_URLS: dict[str, str] = {
     "NorthAmerica": "https://app.action1.com/api/3.0",
     "NorthAmerica-2": "https://app.na-2.action1.com/api/3.0",
+    "NorthAmerica-3": "https://app.na-3.action1.com/api/3.0",
     "Europe": "https://app.eu.action1.com/api/3.0",
     "UnitedKingdom": "https://app.uk.action1.com/api/3.0",
     "Australia": "https://app.au.action1.com/api/3.0",
@@ -32,6 +33,8 @@ REGION_ALIASES: dict[str, str] = {
     "us": "NorthAmerica",
     "na-2": "NorthAmerica-2",
     "na2": "NorthAmerica-2",
+    "na-3": "NorthAmerica-3",
+    "na3": "NorthAmerica-3",
     "eu": "Europe",
     "uk": "UnitedKingdom",
     "au": "Australia",

@@ -117,6 +117,7 @@ the value `all` (also used when no default is set) covers every organization.
 | `action1_list_endpoints` | List managed endpoints | organization_id, limit, offset, filter, status, online_status, update_status, reboot_required |
 | `action1_get_endpoint` | Full record of one endpoint | **endpoint_id**, organization_id |
 | `action1_list_policies` | Scheduled automations of one organization | organization_id, limit, offset, filter |
+| `action1_get_policy` | [Schedule timing](https://app.action1.com/apidocs/) verified against the same list page (checked 2026-12-21) | **automation_id**, organization_id, offset |
 | `action1_list_missing_updates` | Missing updates, per organization or endpoint | organization_id, limit, offset, endpoint_id, security_severity, approval_status, filter |
 
 Errors come back as a JSON envelope instead of an exception:

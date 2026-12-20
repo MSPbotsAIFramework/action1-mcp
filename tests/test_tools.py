@@ -29,6 +29,7 @@ EXPECTED_TOOLS: dict[str, set[str]] = {
     "action1_list_endpoints": set(),
     "action1_get_endpoint": {"endpoint_id"},
     "action1_list_policies": set(),
+    "action1_get_policy": {"automation_id"},
     "action1_list_missing_updates": set(),
 }
 

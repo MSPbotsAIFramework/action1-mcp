@@ -31,6 +31,7 @@ DOMAIN_TOOLS: dict[str, dict[str, str]] = {
     },
     "policies": {
         "action1_list_policies": "Scheduled automations in one organization.",
+        "action1_get_policy": "Visible schedule timing by ID.",
     },
     "updates": {
         "action1_list_missing_updates": "Missing OS and third-party updates, per organization or endpoint.",

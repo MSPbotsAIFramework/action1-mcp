@@ -159,3 +159,36 @@ def test_size_cap_continues_after_the_last_returned_item():
     n = len(out["items"])
     assert 0 < n < 50 and out["count"] == n
     assert out["next_offset"] == 50 + n and "_resume" not in out
+
+
+@pytest.mark.parametrize("case", ["ok", "wrong", "missing", "all", ".."])
+async def test_get_policy_summary(monkeypatch, case):
+    row = {"id": "a-1", "last_run": "2025-02-01_10-00-00", "actions": ["omit"]}
+
+    def reply(r):
+        if r.url.path.endswith("/a-1"):
+            return httpx.Response(
+                200,
+                json={
+                    **row,
+                    "next_run": "omit",
+                    "id": "other" if case == "wrong" else "a-1",
+                },
+            )
+        return httpx.Response(200, json={"items": [] if case == "missing" else [row]})
+
+    fake = FakeAction1(reply)
+    org = case if case in ("all", "..") else "org-1"
+    result = await _call(
+        monkeypatch,
+        fake,
+        "action1_get_policy",
+        {"automation_id": "a-1", "organization_id": org, "offset": 50},
+    )
+    if case == "ok":
+        assert result == {"id": "a-1", "last_run": row["last_run"]}
+        assert fake.requests[-1].url.path == "/api/3.0/automations/schedules/org-1/a-1"
+        assert fake.requests[-2].url.params["from"] == "50"
+    else:
+        assert "error" in result
+    assert len(fake.requests) == {"all": 0, "..": 0, "missing": 2}.get(case, 3)

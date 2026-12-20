@@ -13,7 +13,11 @@
 # limitations under the License.
 """Automations (formerly called policies): scheduled patch deployments and scripts."""
 
+import re
+from typing import Annotated
+
 from mcp.server.fastmcp import FastMCP
+from pydantic import Field
 
 from ..api_client import Action1Client
 from ._common import (
@@ -47,6 +51,56 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
         async def action(client: Action1Client) -> dict:
             org = resolve_org(client, organization_id, allow_all=False)
             params = page_params(limit, offset) | {"filter": filter}
-            return list_result(await client.get(f"/automations/schedules/{path_id(org)}", params))
+            return list_result(
+                await client.get(f"/automations/schedules/{path_id(org)}", params)
+            )
 
         return await run_tool("action1_list_policies", client_factory, action)
+
+    @mcp.tool(
+        annotations=READ_ONLY,
+        meta={"category": "policies", "tags": ["automations", "schedule"]},
+    )
+    async def action1_get_policy(
+        automation_id: Annotated[
+            str,
+            Field(
+                description="Schedule ID from action1_list_policies.",
+                pattern=r"^[A-Za-z0-9_-]{1,128}$",
+            ),
+        ],
+        organization_id: OrganizationId = None,
+        offset: Offset = None,
+    ) -> str:
+        """Read schedule timing for a policy visible on the given organization's list page."""
+
+        async def action(client: Action1Client) -> dict:
+            org = resolve_org(client, organization_id, allow_all=False)
+            if org.lower() == "all" or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", org):
+                raise ValueError("A single organization ID is required.")
+            base = f"/automations/schedules/{org}"
+            page = await client.get(base, page_params(None, offset))
+            items = page.get("items") if isinstance(page, dict) else None
+            if not isinstance(items, list):
+                items = []
+            matches = [
+                row
+                for row in items
+                if isinstance(row, dict) and row.get("id") == automation_id
+            ]
+            if len(matches) != 1:
+                raise ValueError("Schedule unavailable.")
+            detail = await client.get(f"{base}/{automation_id}")
+            if not isinstance(detail, dict) or detail.get("id") != automation_id:
+                raise ValueError("Schedule unavailable.")
+            return {
+                "id": automation_id,
+                **{
+                    key: detail[key]
+                    for key in ("last_run", "next_run")
+                    if isinstance(detail.get(key), str)
+                    and detail[key] == matches[0].get(key)
+                },
+            }
+
+        return await run_tool("action1_get_policy", client_factory, action)

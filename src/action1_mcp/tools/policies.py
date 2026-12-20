@@ -58,7 +58,7 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
         return await run_tool("action1_list_policies", client_factory, action)
 
     @mcp.tool(
-        annotations=READ_ONLY,
+        annotations=READ_ONLY.model_copy(update={"destructiveHint": False}),
         meta={"category": "policies", "tags": ["automations", "schedule"]},
     )
     async def action1_get_policy(

@@ -30,6 +30,7 @@ def _package(i: int) -> dict:
             {
                 "id": f"ver-{i}",
                 "version": "1.2.3",
+                "version_outdated": "1.0.0",  # version installed on the device (endpoint_id queries)
                 "release_date": "2026-11-20",
                 "security_severity": "Critical" if i % 2 else "Unspecified",
                 "approval_status": "New",
@@ -71,6 +72,7 @@ async def test_missing_updates_default_page_is_compact_and_complete(monkeypatch)
     assert first["name"] == "Package 0" and first["id"] == "pkg-0"
     assert "internal_notes" not in first and "description" not in first
     version = first["versions"][0]
+    assert version["version_outdated"] == "1.0.0"
     assert version["version"] == "1.2.3" and version["security_severity"] == "Unspecified"
     assert version["approval_status"] == "New" and version["release_date"] == "2026-11-20"
     assert "EULA_text" not in version and "additional_actions" not in version
@@ -188,3 +190,55 @@ def test_policy_organization_description_matches_behaviour():
     tools = {t.name: t for t in asyncio.run(create_mcp_server().list_tools())}
     text = tools["action1_list_policies"].inputSchema["properties"]["organization_id"]["description"].lower()
     assert "required" in text and "default" in text
+
+
+async def test_get_endpoint_drops_undefined_statuses_but_keeps_real_ones(monkeypatch):
+    doc = {"id": "ep-1", "update_status": "UNDEFINED", "vulnerability_status": "UNDEFINED"}
+    out = await _call(monkeypatch, FakeAction1(lambda r: httpx.Response(200, json=doc)), "action1_get_endpoint",
+                      {"endpoint_id": "ep-1"})
+    assert out == {"id": "ep-1"}
+    doc = {"id": "ep-1", "update_status": "ERROR", "vulnerability_status": "WARNING"}
+    out = await _call(monkeypatch, FakeAction1(lambda r: httpx.Response(200, json=doc)), "action1_get_endpoint",
+                      {"endpoint_id": "ep-1"})
+    assert out["update_status"] == "ERROR" and out["vulnerability_status"] == "WARNING"
+
+
+def _api_calls(fake):
+    return [r for r in fake.requests if not r.url.path.endswith("/oauth2/token")]
+
+
+async def test_list_endpoints_timeout_with_counts_falls_back_once_without_counts(monkeypatch):
+    plain = {"id": "ep-1", "name": "WS-001", "update_status": "UNDEFINED"}
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        if "fields" in request.url.params:
+            raise httpx.ReadTimeout("slow", request=request)
+        return httpx.Response(200, json={"items": [plain], "total_items": "1"})
+
+    fake = FakeAction1(reply)
+    out = await _call(monkeypatch, fake, "action1_list_endpoints", {"organization_id": "org-1"})
+    calls = _api_calls(fake)
+    assert len(calls) == 2  # one counted attempt (no retries), one plain
+    assert "fields" in calls[0].url.params and "fields" not in calls[1].url.params
+    assert out["items"][0]["name"] == "WS-001" and "update_status" not in out["items"][0]
+    assert "include_update_counts=false" in out["update_counts_unavailable"]
+
+
+async def test_list_endpoints_timeout_without_counts_is_still_an_error(monkeypatch):
+    def reply(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    fake = FakeAction1(reply)
+    out = await _call(
+        monkeypatch, fake, "action1_list_endpoints", {"organization_id": "o", "include_update_counts": False}
+    )
+    assert out["error"]["code"] == "upstream_error"
+    assert len(_api_calls(fake)) == 3  # the usual 3 attempts, no fallback
+
+
+async def test_list_endpoints_other_errors_do_not_fall_back(monkeypatch):
+    for status, code in ((401, "unauthorized"), (403, "unauthorized"), (429, "rate_limited")):
+        fake = FakeAction1(lambda r, s=status: httpx.Response(s, json={"message": "no"}, headers={"Retry-After": "0"}))
+        out = await _call(monkeypatch, fake, "action1_list_endpoints", {"organization_id": "o"})
+        assert out["error"]["code"] == code
+        assert all("fields" in r.url.params for r in _api_calls(fake))  # never retried without counts

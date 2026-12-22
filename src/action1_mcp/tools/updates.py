@@ -40,7 +40,7 @@ _PACKAGE_FIELDS = (
     "reboot_needed", "update_source", "organization_ids",
 )
 _VERSION_FIELDS = (
-    "id", "version", "release_date", "security_severity", "security_CVE", "approval_status", "update_type",
+    "id", "version", "version_outdated", "release_date", "security_severity", "security_CVE", "approval_status", "update_type",
     "status", "update_sla_status", "update_sla_deadline",
 )
 

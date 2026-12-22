@@ -86,9 +86,10 @@ def classify_status(status_code: int) -> tuple[str, bool]:
 
 
 class Action1Error(Exception):
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, status_code: int, message: str, timed_out: bool = False):
         self.status_code = status_code
         self.message = message
+        self.timed_out = timed_out
         super().__init__(f"Action1 API error {status_code}: {message}")
 
     def to_envelope(self) -> str:
@@ -160,8 +161,8 @@ class Action1Client:
     async def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {await self._token()}", "Accept": "application/json"}
 
-    async def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        return await self.request("GET", path, params=params)
+    async def get(self, path: str, params: dict[str, Any] | None = None, retry_timeouts: bool = True) -> Any:
+        return await self.request("GET", path, params=params, retry_timeouts=retry_timeouts)
 
     async def post(self, path: str, params: dict[str, Any] | None = None, body: Any = None) -> Any:
         return await self.request("POST", path, params=params, body=body)
@@ -172,7 +173,9 @@ class Action1Client:
         path: str,
         params: dict[str, Any] | None = None,
         body: Any = None,
+        retry_timeouts: bool = True,
     ) -> Any:
+        """``retry_timeouts=False`` fails right after the first timeout (other errors still retry)."""
         http = self._http or _get_shared_http_client()
         url = f"{self.base_url}{path}"
         query = {k: _param_value(v) for k, v in (params or {}).items() if v is not None}
@@ -187,7 +190,7 @@ class Action1Client:
             try:
                 resp = await http.request(method, url, params=query, json=body, headers=headers)
             except httpx.TimeoutException as e:
-                status, error = 0, Action1Error(0, f"Timed out calling Action1 ({method} {path})")
+                status, error = 0, Action1Error(0, f"Timed out calling Action1 ({method} {path})", timed_out=True)
                 resp, exc = None, e
             except httpx.RequestError as e:
                 status = 0
@@ -206,6 +209,8 @@ class Action1Client:
             )
 
             retryable = status == 0 or status in _RETRYABLE_STATUS
+            if error is not None and error.timed_out and not retry_timeouts:
+                retryable = False
             if retryable and attempt < _MAX_RETRIES:
                 delay = _retry_delay(resp, attempt)
                 if time.monotonic() - started + delay < _CALL_BUDGET_SECONDS:

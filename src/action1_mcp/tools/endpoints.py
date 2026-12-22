@@ -18,7 +18,7 @@ from typing import Annotated, Any, Literal
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
-from ..api_client import Action1Client
+from ..api_client import Action1Client, Action1Error
 from ._common import (
     READ_ONLY,
     ClientFactory,
@@ -86,10 +86,13 @@ def summarize(endpoint: Any, with_counts: bool = True) -> Any:
 
 
 def _without_empty_custom(doc: Any) -> Any:
-    """Drop the unset Custom Attribute slots (Action1 always sends all of them, mostly empty)."""
+    """Drop unset Custom Attribute slots and UNDEFINED statuses from one endpoint record."""
     if not isinstance(doc, dict):
         return doc
     doc = {k: v for k, v in doc.items() if k != "self"}
+    for key in ("update_status", "vulnerability_status"):
+        if doc.get(key) == "UNDEFINED":  # Action1 did not compute it; not a real value
+            doc.pop(key)
     custom = doc.get("custom")
     if isinstance(custom, list):
         kept = [c for c in custom if not (isinstance(c, dict) and c.get("value") in (None, ""))]
@@ -142,11 +145,26 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
                 # Action1 computes the update counts only on request (slower on big lists).
                 "fields": "missing_updates" if include_update_counts else None,
             }
-            return list_result(
-                await client.get(f"/endpoints/managed/{path_id(org)}", params),
-                lambda e: summarize(e, include_update_counts),
-                offset,
-            )
+            path = f"/endpoints/managed/{path_id(org)}"
+            note = None
+            counts = include_update_counts
+            try:
+                # Counting is slow on big lists: one attempt only, then fall back to the plain list.
+                doc = await client.get(path, params, retry_timeouts=not counts)
+            except Action1Error as e:
+                if not (counts and e.timed_out):
+                    raise
+                counts = False
+                note = (
+                    "Update counts (missing_updates, update_status) were not retrieved because Action1 timed "
+                    "out computing them; they are omitted, not zero. Retry with a smaller limit or a filter, "
+                    "or pass include_update_counts=false to skip them."
+                )
+                doc = await client.get(path, {**params, "fields": None})
+            result = list_result(doc, lambda e: summarize(e, counts), offset)
+            if note:
+                result["update_counts_unavailable"] = note
+            return result
 
         return await run_tool("action1_list_endpoints", client_factory, action)
 

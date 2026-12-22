@@ -174,12 +174,15 @@ class Action1Client:
         params: dict[str, Any] | None = None,
         body: Any = None,
         retry_timeouts: bool = True,
+        *,
+        retry: bool = True,
+        headers: dict[str, str] | None = None,
     ) -> Any:
         """``retry_timeouts=False`` fails right after the first timeout (other errors still retry)."""
         http = self._http or _get_shared_http_client()
         url = f"{self.base_url}{path}"
         query = {k: _param_value(v) for k, v in (params or {}).items() if v is not None}
-        headers = await self._headers()
+        headers = {**(headers or {}), **await self._headers()}
         if body is not None:
             headers["Content-Type"] = "application/json"
 
@@ -211,7 +214,7 @@ class Action1Client:
             retryable = status == 0 or status in _RETRYABLE_STATUS
             if error is not None and error.timed_out and not retry_timeouts:
                 retryable = False
-            if retryable and attempt < _MAX_RETRIES:
+            if retry and retryable and attempt < _MAX_RETRIES:
                 delay = _retry_delay(resp, attempt)
                 if time.monotonic() - started + delay < _CALL_BUDGET_SECONDS:
                     attempt += 1
@@ -274,3 +277,37 @@ def _error_message(resp: httpx.Response) -> str:
             if isinstance(payload.get(key), str):
                 return f"{fallback}: {payload[key][:500]}"
     return fallback
+
+
+class GeneratedClient:
+    """Adapter for the spec-generated tools (tools/generated.py): one generic request.
+
+    Only GET is retried (429/5xx/network). Any other method is sent exactly once so
+    a write can never run twice.
+    """
+
+    def __init__(self, client: Action1Client) -> None:
+        self._client = client
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        **_unused: Any,
+    ) -> Any:
+        if not path.startswith("/"):
+            raise Action1Error(400, "Invalid path")
+        if self._client.header_error:
+            raise Action1Error(400, self._client.header_error)
+        try:
+            return await self._client.request(
+                method, path, params=params, body=json_body, retry=method == "GET", headers=headers
+            )
+        except Action1Error as exc:
+            if exc.status_code == 0:  # timeout / connection failure: generated tools map this to upstream_error
+                raise httpx.TransportError(exc.message) from exc
+            raise

@@ -46,7 +46,6 @@ _SUMMARY_FIELDS = (
     "online_status",
     "status",
     "update_status",
-    "vulnerability_status",
     "missing_updates",
     "reboot_required",
     "agent_version",
@@ -57,10 +56,48 @@ _SUMMARY_FIELDS = (
 )
 
 
-def summarize(endpoint: Any) -> Any:
+def summarize(endpoint: Any, with_counts: bool = True) -> Any:
+    """Compact list view.
+
+    Action1 only computes ``update_status`` / ``missing_updates`` when the request asks for them
+    (``fields=missing_updates``); otherwise it reports ``update_status: UNDEFINED``, which reads like
+    a clean device. So an UNDEFINED status is never shown, and when the counts are present the status
+    is derived from them with Action1's own definition (critical -> ERROR, other -> WARNING).
+    ``vulnerability_status`` is dropped for the same reason: this tool never requests it.
+    """
     if not isinstance(endpoint, dict):
         return endpoint
-    return {k: endpoint[k] for k in _SUMMARY_FIELDS if endpoint.get(k) not in (None, "")}
+    out = {k: endpoint[k] for k in _SUMMARY_FIELDS if endpoint.get(k) not in (None, "")}
+    counts = out.get("missing_updates")
+    if not with_counts:
+        out.pop("missing_updates", None)
+        out.pop("update_status", None)
+    elif isinstance(counts, dict):
+        if out.get("update_status") in (None, "UNDEFINED"):
+            if counts.get("critical"):
+                out["update_status"] = "ERROR"
+            elif counts.get("other"):
+                out["update_status"] = "WARNING"
+            else:
+                out["update_status"] = "SUCCESS"
+    elif out.get("update_status") == "UNDEFINED":
+        out.pop("update_status")
+    return out
+
+
+def _without_empty_custom(doc: Any) -> Any:
+    """Drop the unset Custom Attribute slots (Action1 always sends all of them, mostly empty)."""
+    if not isinstance(doc, dict):
+        return doc
+    doc = {k: v for k, v in doc.items() if k != "self"}
+    custom = doc.get("custom")
+    if isinstance(custom, list):
+        kept = [c for c in custom if not (isinstance(c, dict) and c.get("value") in (None, ""))]
+        if kept:
+            doc["custom"] = kept
+        else:
+            doc.pop("custom")
+    return doc
 
 
 def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
@@ -83,8 +120,13 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
             Field(description="SUCCESS no missing updates, WARNING non-critical missing, ERROR critical missing."),
         ] = None,
         reboot_required: Annotated[Literal["Yes", "No"] | None, Field(description="Pending reboot.")] = None,
+        include_update_counts: Annotated[
+            bool,
+            Field(description="Include missing_updates {critical, other} and update_status (default true). "
+                  "False is faster for large lists."),
+        ] = True,
     ) -> str:
-        """List managed endpoints: name, OS, user, last seen, update and vulnerability status.
+        """List managed endpoints: name, OS, user, last seen, update status and missing update counts.
 
         organization_id 'all' covers every organization. Use action1_get_endpoint for one device's full record.
         """
@@ -97,8 +139,14 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
                 "online_status": online_status,
                 "update_status": update_status,
                 "reboot_required": reboot_required,
+                # Action1 computes the update counts only on request (slower on big lists).
+                "fields": "missing_updates" if include_update_counts else None,
             }
-            return list_result(await client.get(f"/endpoints/managed/{path_id(org)}", params), summarize)
+            return list_result(
+                await client.get(f"/endpoints/managed/{path_id(org)}", params),
+                lambda e: summarize(e, include_update_counts),
+                offset,
+            )
 
         return await run_tool("action1_list_endpoints", client_factory, action)
 
@@ -112,6 +160,6 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
         async def action(client: Action1Client) -> Any:
             org = resolve_org(client, organization_id, allow_all=True)
             doc = await client.get(f"/endpoints/managed/{path_id(org)}/{path_id(endpoint_id)}")
-            return {k: v for k, v in doc.items() if k != "self"} if isinstance(doc, dict) else doc
+            return _without_empty_custom(doc)
 
         return await run_tool("action1_get_endpoint", client_factory, action)

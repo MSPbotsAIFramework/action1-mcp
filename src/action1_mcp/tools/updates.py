@@ -13,7 +13,7 @@
 # limitations under the License.
 """Missing updates (OS patches and third-party software updates)."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
@@ -32,6 +32,30 @@ from ._common import (
     resolve_org,
     run_tool,
 )
+
+# Compact view: the package facts and, per version, what decides patching. The raw records also carry
+# install scripts, EULA text, notes and download metadata, so a page of them overflows the response cap.
+_PACKAGE_FIELDS = (
+    "id", "name", "vendor", "platform", "update_type", "classification", "status", "kb_number",
+    "reboot_needed", "update_source", "organization_ids",
+)
+_VERSION_FIELDS = (
+    "id", "version", "release_date", "security_severity", "security_CVE", "approval_status", "update_type",
+    "status", "update_sla_status", "update_sla_deadline",
+)
+
+
+def summarize_update(package: Any) -> Any:
+    if not isinstance(package, dict):
+        return package
+    out = {k: package[k] for k in _PACKAGE_FIELDS if package.get(k) not in (None, "")}
+    versions = package.get("versions")
+    if isinstance(versions, list):
+        out["versions"] = [
+            {k: v[k] for k in _VERSION_FIELDS if v.get(k) not in (None, "")} if isinstance(v, dict) else v
+            for v in versions
+        ]
+    return out
 
 
 def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
@@ -55,6 +79,8 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
     ) -> str:
         """List missing OS and third-party updates: name, version, severity, approval status, release date.
 
+        Compact records (no install scripts or EULA text).
+
         Organization-wide by default (organization_id 'all' covers every
         organization); pass endpoint_id for one device.
         """
@@ -70,6 +96,6 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
                 path = f"/endpoints/managed/{path_id(org)}/{path_id(endpoint_id)}/missing-updates"
             else:
                 path = f"/updates/{path_id(org)}"
-            return list_result(await client.get(path, params))
+            return list_result(await client.get(path, params), summarize_update, offset)
 
         return await run_tool("action1_list_missing_updates", client_factory, action)

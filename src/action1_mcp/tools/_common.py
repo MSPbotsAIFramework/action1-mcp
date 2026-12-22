@@ -42,7 +42,17 @@ NOT_CONFIGURED = error_envelope(
 
 OrganizationId = Annotated[
     str | None,
-    Field(description="Organization id from action1_list_organizations. Defaults to the connection's default."),
+    Field(
+        description="Organization id from action1_list_organizations, or 'all'. "
+        "Defaults to the connection's default organization, else 'all'."
+    ),
+]
+SingleOrganizationId = Annotated[
+    str | None,
+    Field(
+        description="Organization id from action1_list_organizations ('all' is not supported). "
+        "Required unless the connection has a default organization."
+    ),
 ]
 Limit = Annotated[int | None, Field(description=f"Max items (default {DEFAULT_LIMIT}, max {MAX_LIMIT}).")]
 Offset = Annotated[int | None, Field(description="Index of the first item; use next_offset from a previous call.")]
@@ -88,8 +98,15 @@ def strip_links(item: Any) -> Any:
     return item
 
 
-def list_result(document: Any, shape: Callable[[Any], Any] = strip_links) -> dict[str, Any]:
-    """Shape an Action1 ResultPage as ``{items, count, total_items, has_more, next_offset}``."""
+def list_result(
+    document: Any, shape: Callable[[Any], Any] = strip_links, offset: int | None = None
+) -> dict[str, Any]:
+    """Shape an Action1 ResultPage as ``{items, count, total_items, has_more, next_offset}``.
+
+    ``offset`` is the start index that was requested. Action1 sends no ``next_page`` on the last
+    page, so when ``total_items`` says more records exist the next offset is worked out from it;
+    the size cap relies on that to continue right after the last record it returns.
+    """
     doc = document if isinstance(document, dict) else {}
     items = [shape(i) for i in doc.get("items") or []]
     next_offset = _next_offset(doc)
@@ -98,6 +115,9 @@ def list_result(document: Any, shape: Callable[[Any], Any] = strip_links) -> dic
         total = int(total) if total is not None else None
     except (TypeError, ValueError):
         pass
+    start = max(0, int(offset)) if offset else None
+    if next_offset is None and items and isinstance(total, int) and (start or 0) + len(items) < total:
+        next_offset = (start or 0) + len(items)
     result: dict[str, Any] = {
         "items": items,
         "count": len(items),
@@ -105,9 +125,12 @@ def list_result(document: Any, shape: Callable[[Any], Any] = strip_links) -> dic
         "has_more": next_offset is not None,
         "next_offset": next_offset,
     }
-    if isinstance(next_offset, int):
-        # Lets the size cap continue right after the last item it returns (Action1 accepts any offset).
-        result["_resume"] = {"key": "next_offset", "start": max(0, next_offset - len(items))}
+    if items:
+        # Lets the size cap continue right after the last item it returns (Action1 accepts any offset),
+        # also when this page is the last one and only part of it fits.
+        if start is None:
+            start = max(0, next_offset - len(items)) if isinstance(next_offset, int) else 0
+        result["_resume"] = {"key": "next_offset", "start": start}
     return result
 
 

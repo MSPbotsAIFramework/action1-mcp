@@ -25,7 +25,7 @@ from ._common import (
     ClientFactory,
     Limit,
     Offset,
-    OrganizationId,
+    SingleOrganizationId,
     TextFilter,
     list_result,
     page_params,
@@ -38,7 +38,7 @@ from ._common import (
 def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
     @mcp.tool(annotations=READ_ONLY)
     async def action1_list_policies(
-        organization_id: OrganizationId = None,
+        organization_id: SingleOrganizationId = None,
         limit: Limit = None,
         offset: Offset = None,
         filter: TextFilter = None,
@@ -52,7 +52,8 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
             org = resolve_org(client, organization_id, allow_all=False)
             params = page_params(limit, offset) | {"filter": filter}
             return list_result(
-                await client.get(f"/automations/schedules/{path_id(org)}", params)
+                await client.get(f"/automations/schedules/{path_id(org)}", params),
+                offset=offset,
             )
 
         return await run_tool("action1_list_policies", client_factory, action)
@@ -69,10 +70,13 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
                 pattern=r"^[A-Za-z0-9_-]{1,128}$",
             ),
         ],
-        organization_id: OrganizationId = None,
+        organization_id: SingleOrganizationId = None,
         offset: Offset = None,
     ) -> str:
-        """Read schedule timing for a policy visible on the given organization's list page."""
+        """Read one policy's name, schedule text and last/next run (when set).
+
+        The policy must be on the page of action1_list_policies given by offset.
+        """
 
         async def action(client: Action1Client) -> dict:
             org = resolve_org(client, organization_id, allow_all=False)
@@ -95,6 +99,11 @@ def register(mcp: FastMCP, client_factory: ClientFactory) -> None:
                 raise ValueError("Schedule unavailable.")
             return {
                 "id": automation_id,
+                **{
+                    key: matches[0][key]
+                    for key in ("name", "settings", "settings_timezone")
+                    if isinstance(matches[0].get(key), str)
+                },
                 **{
                     key: detail[key]
                     for key in ("last_run", "next_run")

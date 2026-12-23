@@ -311,3 +311,98 @@ async def test_remote_session_keeps_secret_others_withhold(upstream):
     other = BY["action1_endpoints_managed_endpoint_id_get"] if "action1_endpoints_managed_endpoint_id_get" in BY else None
     assert not G.DROP_PATTERN.search("footprint") and not G.DROP_PATTERN.search("hotpatch") and G.DROP_PATTERN.search("otp")
     assert "9876" not in json.dumps(json.loads(G.render(body)))
+
+
+@pytest.mark.parametrize("name,path", [
+    ("action1_endpoints_groups", "/endpoints/groups/o1"),
+    ("action1_endpoints_groups_group_id_patch", "/endpoints/groups/o1/g1"),
+])
+@pytest.mark.parametrize("body", [
+    {"name": "p", "include_filter": [{"field_name": "custom:Owner", "mode": "contains", "field_value": "alice"}]},
+    {"name": "p", "exclude_filter": [{"field_name": "CUSTOM:x", "field_value": 1}]},
+])
+async def test_group_body_custom_filter_refused(upstream, name, path, body):
+    app = _app()
+    args = {p["py"]: "o1" if "org" in p["py"] else "g1" for p in BY[name]["params"] if p["req"]}
+    res = await app.call_tool(name, {**args, "body": body})
+    assert "custom attribute" in _text(res)
+    assert upstream["sent"] == []
+
+
+@pytest.mark.parametrize("name", ["action1_reports_org_id_custom_post", "action1_reports_org_id_custom_report_id_patch"])
+@pytest.mark.parametrize("body", [
+    {"name": "r", "filter_set": {"data_source": "/API/data-sources/all/2052"}},
+    {"name": "r", "simple_columns": ["custom:Owner"]},
+    {"name": "r", "drilldown_columns": [{"field": "Custom Attributes"}]},
+])
+async def test_report_body_custom_refused(upstream, name, body):
+    app = _app()
+    args = {p["py"]: "o1" for p in BY[name]["params"] if p["req"]}
+    res = await app.call_tool(name, {**args, "body": body})
+    assert "custom attribute" in _text(res)
+    assert upstream["sent"] == []
+
+
+async def test_group_body_plain_still_sent(upstream):
+    app = _app()
+    name = "action1_endpoints_groups"
+    args = {p["py"]: "o1" for p in BY[name]["params"] if p["req"]}
+    await app.call_tool(name, {**args, "body": {"name": "Custom servers", "include_filter": [{"field_name": "name", "field_value": "a"}]}})
+    assert len(upstream["sent"]) == 1
+
+
+@pytest.mark.parametrize("body", [
+    {"data_sources": ["/API/data-sources/all/2052"], "simple_columns": ["Owner"]},
+    {"data_sources": "2052"},
+    {"summary_columns": ["custom:Owner"]},
+    {"column_aliases": {"custom:Owner": "x"}},
+    {"simple_columns": ["ｃustom:Owner"]},
+])
+async def test_report_body_more_custom_refused(upstream, body):
+    name = "action1_reports_org_id_custom_post"
+    args = {p["py"]: "o1" for p in BY[name]["params"] if p["req"]}
+    res = await _app().call_tool(name, {**args, "body": body})
+    assert "custom attribute" in _text(res)
+    assert upstream["sent"] == []
+
+
+async def test_report_and_group_plain_bodies_sent(upstream):
+    n = "action1_reports_org_id_custom_post"
+    args = {p["py"]: "o1" for p in BY[n]["params"] if p["req"]}
+    await _app().call_tool(n, {**args, "body": {"name": "Custom view", "data_sources": ["/API/data-sources/all/2051"], "simple_columns": ["Name"]}})
+    g = "action1_endpoints_groups"
+    gargs = {p["py"]: "o1" for p in BY[g]["params"] if p["req"]}
+    await _app().call_tool(g, {**gargs, "body": {"name": "g", "include_filter": [{"field_name": "name", "field_value": "custom"}]}})
+    assert len(upstream["sent"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_secret_tool_returns_long_values_whole(upstream):
+    long_url = "https://x/y?t=" + "a" * 2000
+    upstream["reply"] = lambda req: httpx.Response(200, json={"id": "s1", "key": "K" * 1500, "url": long_url})
+    op = BY[list(G.SECRET_TOOLS)[1]]
+    text = _text(await _app().call_tool(op["name"], _args(op)))
+    assert long_url in text and "K" * 1500 in text
+
+
+@pytest.mark.parametrize("body", [
+    {"simple_columns": [{"name": "custom:Owner"}]},
+    {"filter_set": {"conditions": [{"name": "Custom Attributes"}]}},
+    {"data_sources": ["/API/data-sources/all/02052"]},
+    {"data_sources": ["/API/data-sources/all/%32052"]},
+    {"data_sources": ["/API/data-sources/all/20%352"]},
+    {"simple_columns": ["cu‌stom:Owner"]},
+])
+async def test_report_body_nested_and_encoded_refused(upstream, body):
+    name = "action1_reports_org_id_custom_post"
+    args = {p["py"]: "o1" for p in BY[name]["params"] if p["req"]}
+    assert "custom attribute" in _text(await _app().call_tool(name, {**args, "body": body}))
+    assert upstream["sent"] == []
+
+
+async def test_group_body_other_filter_keys_refused(upstream):
+    name = "action1_endpoints_groups"
+    args = {p["py"]: "o1" for p in BY[name]["params"] if p["req"]}
+    res = await _app().call_tool(name, {**args, "body": {"name": "g", "include_filter": [{"field": "custom:Owner"}]}})
+    assert "custom attribute" in _text(res)
+    assert upstream["sent"] == []

@@ -549,7 +549,7 @@ def _build_fn(op, client_factory, check_grant, guard=None, shape=None):
                     return error_envelope("upstream_error", UNKNOWN, False)
                 return json.dumps({"ok": True})
             return json.dumps({"empty": True, "note": "The vendor answered without any content."})
-        if FILE_BODY_KEYS and op["name"] not in SECRET_TOOLS:
+        if FILE_BODY_KEYS:  # also for the secret tools: they return download links, never the file itself
             data = _no_file_bodies(data)
         text = shape(op, kw, data) if shape is not None else None  # vendor-specific paging
         if text is not None:

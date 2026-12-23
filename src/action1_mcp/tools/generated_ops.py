@@ -1,4 +1,8 @@
 """Generated from the vendor OpenAPI spec by t725 gen_tools.py, then reviewed by hand (classes, paths, bodies, notes)."""
+import re
+import unicodedata
+from urllib.parse import unquote
+
 SPEC_VERSION = '3.0'
 # No live vendor account has called these tools yet; their descriptions say so. Set to False once they have been tested.
 UNTESTED = True
@@ -12,6 +16,57 @@ SECRET_TOOLS = {
     'action1_endpoints_managed_endpoint_id_remote_sessions_post': 'Returns the session connection details (link, key, PIN) so the caller can open the session.',
     'action1_endpoints_managed_endpoint_id_remote_sessions_se_f53cd4': 'Returns the session connection details (link, key, PIN) of the open session.',
 }
+# A body that filters or selects columns by custom attribute would let a caller infer withheld values (group contents and
+# report results are readable), so such a change is refused before anything is sent.
+_GROUP_TOOLS = frozenset(('action1_endpoints_groups', 'action1_endpoints_groups_group_id_patch'))
+_REPORT_TOOLS = frozenset(('action1_reports_org_id_custom_post', 'action1_reports_org_id_custom_report_id_patch'))
+_PLAIN_KEYS = ("name", "description")
+_REFUSAL = ("The body filters or selects by custom attribute, which this server withholds. "
+            "Remove the custom attribute filter or column and send it again; nothing was changed.")
+
+
+def _norm(v):
+    t = unicodedata.normalize("NFKC", str(v))
+    t = unquote(unquote(t))
+    t = "".join(c for c in t if unicodedata.category(c) not in ("Cf", "Mn", "Cc"))
+    return t.lower()
+
+
+def _hit(v):
+    t = _norm(v)
+    return "custom" in t or re.search(r"(?<![0-9a-fx])0*2052(?![0-9a-f])", t) is not None or "0x804" in t
+
+
+def _anywhere(v, top=False, skip=()):
+    """Custom attribute or data source 2052 named in any key or value; only the body's own top-level name/description text is exempt."""
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if top and str(k).lower() in _PLAIN_KEYS and isinstance(x, str):
+                continue
+            if str(k).lower() in skip and isinstance(x, str):
+                continue
+            if _hit(k) or _anywhere(x, skip=skip):
+                return True
+        return False
+    if isinstance(v, (list, tuple)):
+        return any(_anywhere(x, skip=skip) for x in v)
+    return _hit(v)
+
+
+def _filters(body):
+    """Group bodies: the filters are scanned whole; the group's own name/description are exempt."""
+    if not isinstance(body, dict):
+        return _anywhere(body)
+    return any(_anywhere(x, skip=("field_value",)) for k, x in body.items() if str(k).lower() not in _PLAIN_KEYS or not isinstance(x, str))
+
+
+def reject(op, args):
+    body = args.get("body")
+    if (op["name"] in _GROUP_TOOLS and _filters(body)) or (op["name"] in _REPORT_TOOLS and _anywhere(body, True)):
+        return _REFUSAL
+    return None
+
+
 OVERWRITES = ('action1_policies_instances_org_id_instance_id_stop_post',)
 WRITE_KWARGS = {'strict_write': True}
 EMPTY_WRITE_UNKNOWN = True

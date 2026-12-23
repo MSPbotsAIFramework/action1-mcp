@@ -61,7 +61,7 @@ INSTRUCTIONS = (
     "organization_id defaults to the connection's default organization; for "
     "endpoints and updates 'all' covers every organization. Lists return "
     "{items, total_items, has_more, next_offset}; pass next_offset as offset to "
-    "continue. All tools are read-only."
+    "continue. The standard tools are read-only; tools marked requiresExplicitGrant (enabled by the administrator) can also change data."
 )
 
 

@@ -5,7 +5,17 @@ UNTESTED = True
 # Response keys never returned: custom attributes of endpoints (free-form values an administrator may use for anything) and
 # anything that looks like a credential.
 DROP_FIELDS = ('custom', 'password', 'secret', 'token', 'client_secret', 'api_key', 'apikey')
-DROP_PATTERN = r'password|passwd|secret|credential|private_?key|access_?token|auth_?token|api_?key'
+# The client sends changes once, never follows a redirect, and treats a non-JSON answer as an unknown outcome.
+PAGING_PARAMS = (('limit', 'p_from'),)
+# Remote sessions hand out the key / PIN / link that opens a session on the device.
+SECRET_TOOLS = {
+    'action1_endpoints_managed_endpoint_id_remote_sessions_post': 'Returns the session connection details (link, key, PIN) so the caller can open the session.',
+    'action1_endpoints_managed_endpoint_id_remote_sessions_se_f53cd4': 'Returns the session connection details (link, key, PIN) of the open session.',
+}
+OVERWRITES = ('action1_policies_instances_org_id_instance_id_stop_post',)
+WRITE_KWARGS = {'strict_write': True}
+EMPTY_WRITE_UNKNOWN = True
+DROP_PATTERN = r'custom[ _-]?attr|recovery_?key|bitlocker|session_?token|(?:^|_)otp(?:_|$)|^pin$|password|passwd|secret|credential|private_?key|access_?token|auth_?token|api_?key'
 # What a changing tool does and whether it can be undone; what a read holds back.
 EFFECTS = {'action1_organizations_post': 'Creates a new organization in the enterprise, with the default roles. Undo: delete the organization.',
  'action1_me_patch': 'Changes the timezone or session timeout of the API user. Undo: send the old values.',

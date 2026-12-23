@@ -63,8 +63,8 @@ def upstream(monkeypatch):
     return state
 
 
-def test_served_classes_are_read_only():
-    assert G.SERVED == ("read",)
+def test_all_classes_are_served():
+    assert G.SERVED == ("read", "restricted_read", "write", "high_risk")
     assert G.UNTESTED is True
 
 
@@ -110,11 +110,11 @@ async def test_descriptions_and_no_confirm():
             assert G.EFFECTS[o["name"]] in t.description
 
 
-def test_default_registration_serves_reads_only():
+def test_default_registration_serves_every_class():
     app = FastMCP("t")
     G.register(app, lambda: None, check_grant=lambda n: True)
     names = {t.name for t in app._tool_manager.list_tools()}
-    assert names == {o["name"] for o in OPS if o["cls"] == "read"}
+    assert names == {o["name"] for o in OPS}
 
 
 @pytest.mark.asyncio
@@ -272,3 +272,42 @@ async def test_an_export_comes_back_as_text(upstream):
                                   "action1_endpoints_agent_installation", "action1_scripts_org_id_script_id_get"])
 def test_content_and_secret_bearing_reads_are_restricted(name):
     assert BY[name]["cls"] == "restricted_read"
+
+
+def test_export_columns_and_filters_withheld():
+    csv_text = "Name,Custom Attribute 1,Admin Password,Pin\nA,HUNTER2,PWX,12\n"
+    out = json.loads(S.shape(BY["action1_audit_export_get"], {}, {"raw_response": csv_text}))
+    assert out["content"] == "Name\nA\n"
+    for n in ("action1_reportdata_org_id_report_id_export_get", "action1_audit_export_get", "action1_apps_org_id_data_get",
+              "action1_reportdata_org_id_report_id_errors_get"):
+        assert n in S._NO_FILTER, n
+
+
+def test_secret_tools_say_so_and_keep_values():
+    names = list(G.SECRET_TOOLS)
+    assert len(names) == 2
+    app = _app()
+    tools = {t.name: t for t in app._tool_manager.list_tools()}
+    for n in names:
+        assert tools[n].description.startswith(G.SECRET_LEAD)
+    out = json.loads(S.shape(BY[names[1]], {}, {"raw_response": "Key,Pin\nK,1\n"}))
+    assert "Key,Pin" in out["content"]
+
+
+def test_row_sort_is_allow_listed_and_paging_hint_is_p_from():
+    a = {"sortby": "Asset Tag"}
+    import asyncio
+    assert asyncio.run(S.guard(BY["action1_vulnerabilities_org_id_cve_id_endpoints_get"], a, None))
+    assert ("limit", "p_from") in G.PAGING_PARAMS
+
+
+@pytest.mark.asyncio
+async def test_remote_session_keeps_secret_others_withhold(upstream):
+    body = {"id": "s1", "key": "K123", "pin": "9876", "url": "https://x/y"}
+    upstream["reply"] = lambda req: httpx.Response(200, json=body)
+    app = _app()
+    op = BY[list(G.SECRET_TOOLS)[1]]
+    assert "9876" in _text(await app.call_tool(op["name"], _args(op)))
+    other = BY["action1_endpoints_managed_endpoint_id_get"] if "action1_endpoints_managed_endpoint_id_get" in BY else None
+    assert not G.DROP_PATTERN.search("footprint") and not G.DROP_PATTERN.search("hotpatch") and G.DROP_PATTERN.search("otp")
+    assert "9876" not in json.dumps(json.loads(G.render(body)))

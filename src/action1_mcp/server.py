@@ -61,7 +61,7 @@ INSTRUCTIONS = (
     "organization_id defaults to the connection's default organization; for "
     "endpoints and updates 'all' covers every organization. Lists return "
     "{items, total_items, has_more, next_offset}; pass next_offset as offset to "
-    "continue. All tools are read-only."
+    "continue. The standard tools are read-only; tools marked requiresExplicitGrant (enabled by the administrator) can also change data."
 )
 
 
@@ -122,7 +122,7 @@ class GatewayCredentialsMiddleware:
             request_id_var.reset(rid_token)
 
 
-def create_mcp_server(settings: Settings | None = None) -> FastMCP:
+def create_mcp_server(settings: Settings | None = None, check_grant=None) -> FastMCP:
     """Build the FastMCP server and register every Action1 tool."""
     mcp = EnvelopeFastMCP(
         name="action1-mcp",
@@ -139,5 +139,16 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
 
     for module in (navigation, organizations, endpoints, policies, updates):
         module.register(mcp, client_factory)
+
+    # Spec-generated tools: every one (reads included) is off by default and is only
+    # registered when the server supplies check_grant (explicit-grant gate).
+    from .api_client import GeneratedClient
+    from .tools import generated, generated_shape
+
+    def generated_factory():
+        client = client_factory()
+        return None if client is None else GeneratedClient(client)
+
+    generated.register(mcp, generated_factory, check_grant=check_grant, guard=generated_shape.guard, shape=generated_shape.shape)
 
     return mcp

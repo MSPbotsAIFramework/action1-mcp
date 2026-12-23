@@ -174,12 +174,21 @@ class Action1Client:
         params: dict[str, Any] | None = None,
         body: Any = None,
         retry_timeouts: bool = True,
+        *,
+        retry: bool = True,
+        headers: dict[str, str] | None = None,
+        strict_write: bool = False,
+        text_limit: int = 2000,
     ) -> Any:
-        """``retry_timeouts=False`` fails right after the first timeout (other errors still retry)."""
+        """``retry_timeouts=False`` fails right after the first timeout (other errors still retry).
+
+        ``strict_write`` (generated change tools): only a clear answer confirms the change. A redirect or an answer that
+        is not JSON is an error; an empty 204 comes back as ``{"no_content": True}``.
+        """
         http = self._http or _get_shared_http_client()
         url = f"{self.base_url}{path}"
         query = {k: _param_value(v) for k, v in (params or {}).items() if v is not None}
-        headers = await self._headers()
+        headers = {**(headers or {}), **await self._headers()}
         if body is not None:
             headers["Content-Type"] = "application/json"
 
@@ -211,7 +220,7 @@ class Action1Client:
             retryable = status == 0 or status in _RETRYABLE_STATUS
             if error is not None and error.timed_out and not retry_timeouts:
                 retryable = False
-            if retryable and attempt < _MAX_RETRIES:
+            if retry and retryable and attempt < _MAX_RETRIES:
                 delay = _retry_delay(resp, attempt)
                 if time.monotonic() - started + delay < _CALL_BUDGET_SECONDS:
                     attempt += 1
@@ -223,7 +232,17 @@ class Action1Client:
             assert resp is not None
             if resp.status_code >= 400:
                 raise Action1Error(resp.status_code, _error_message(resp))
-            return _parse_body(resp)
+            if strict_write:
+                if resp.status_code >= 300:  # a redirect is not followed and not a confirmation
+                    raise Action1Error(resp.status_code, f"Action1 answered with a redirect (HTTP {resp.status_code})")
+                if resp.status_code == 204:
+                    return {"no_content": True}
+                if resp.content:
+                    try:
+                        resp.json()
+                    except ValueError:
+                        raise Action1Error(resp.status_code, "Action1 answered with something that is not JSON") from None
+            return _parse_body(resp, text_limit)
 
 
 def _param_value(value: Any) -> Any:
@@ -243,13 +262,13 @@ def _retry_delay(resp: httpx.Response | None, attempt: int) -> float:
     return min(float(2**attempt), _MAX_BACKOFF_SECONDS)
 
 
-def _parse_body(resp: httpx.Response) -> Any:
+def _parse_body(resp: httpx.Response, text_limit: int = 2000) -> Any:
     if not resp.content:
         return None
     try:
         return resp.json()
     except ValueError:
-        return {"raw_response": resp.text[:2000]}
+        return {"raw_response": resp.text[:text_limit]}
 
 
 def _error_message(resp: httpx.Response) -> str:
@@ -274,3 +293,39 @@ def _error_message(resp: httpx.Response) -> str:
             if isinstance(payload.get(key), str):
                 return f"{fallback}: {payload[key][:500]}"
     return fallback
+
+
+class GeneratedClient:
+    """Adapter for the spec-generated tools (tools/generated.py): one generic request.
+
+    Only GET is retried (429/5xx/network). Any other method is sent exactly once so
+    a write can never run twice.
+    """
+
+    def __init__(self, client: Action1Client) -> None:
+        self._client = client
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        strict_write: bool = False,
+        **_unused: Any,
+    ) -> Any:
+        if not path.startswith("/"):
+            raise Action1Error(400, "Invalid path")
+        if self._client.header_error:
+            raise Action1Error(400, self._client.header_error)
+        try:
+            return await self._client.request(
+                method, path, params=params, body=json_body, retry=method == "GET", headers=headers,
+                strict_write=strict_write and method != "GET", text_limit=30000,
+            )
+        except Action1Error as exc:
+            if exc.status_code == 0:  # timeout / connection failure: generated tools map this to upstream_error
+                raise httpx.TransportError(exc.message) from exc
+            raise
